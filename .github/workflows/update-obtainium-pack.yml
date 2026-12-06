@@ -15,8 +15,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.repository.default_branch }}
 
       - name: Download latest Obtainium Emulation Pack JSON
         env:
@@ -26,38 +24,20 @@ jobs:
           set -euo pipefail
 
           mkdir -p "$TARGET_DIR"
-          TEMP_PATH="$(mktemp "$TARGET_DIR/.obtainium-emulation-pack.XXXXXX.json")"
-          trap 'rm -f "$TEMP_PATH"' EXIT
 
           RELEASE_JSON="$(curl -fsSL "$API_URL")"
 
-          PACK_ASSETS="$(printf '%s' "$RELEASE_JSON" | jq -c '[.assets[] | select(.name | test("^obtainium-emulation-pack-v[^/]+\\.json$"))]')"
-          PACK_COUNT="$(printf '%s' "$PACK_ASSETS" | jq 'length')"
-
-          if [ "$PACK_COUNT" -ne 1 ]; then
-            echo "Error: Expected exactly one standard Obtainium Emulation Pack JSON asset, found $PACK_COUNT"
-            exit 1
-          fi
-
-          PACK_NAME="$(printf '%s' "$PACK_ASSETS" | jq -r '.[0].name')"
-          PACK_URL="$(printf '%s' "$PACK_ASSETS" | jq -r '.[0].browser_download_url')"
+          PACK_NAME="$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[] | select(.name | test("^obtainium-emulation-pack-v.*\\.json$")) | .name')"
+          PACK_URL="$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[] | select(.name | test("^obtainium-emulation-pack-v.*\\.json$")) | .browser_download_url')"
 
           if [ -z "$PACK_NAME" ] || [ "$PACK_NAME" = "null" ] || [ -z "$PACK_URL" ] || [ "$PACK_URL" = "null" ]; then
-            echo "Error: The standard Obtainium Emulation Pack asset is missing a name or download URL"
+            echo "Error: Could not find obtainium-emulation-pack JSON asset in latest release"
             exit 1
           fi
 
-          echo "Downloading $PACK_NAME"
-          if ! curl --fail --location --silent --show-error -o "$TEMP_PATH" "$PACK_URL"; then
-            echo "Error: Failed to download $PACK_NAME"
-            exit 1
-          fi
+          find "$TARGET_DIR" -maxdepth 1 -type f -name 'obtainium-emulation-pack-v*.json' -delete
 
-          find "$TARGET_DIR" -maxdepth 1 -type f \
-            \( -name 'obtainium-emulation-pack-v*.json' -o -name 'obtainium-emulation-pack-dual-screen-*.json' \) \
-            -delete
-          mv "$TEMP_PATH" "$TARGET_DIR/$PACK_NAME"
-          trap - EXIT
+          curl -fsSL -o "$TARGET_DIR/$PACK_NAME" "$PACK_URL"
 
       - name: Check for file changes
         run: |
@@ -71,13 +51,9 @@ jobs:
 
       - name: Commit and push updated JSON files
         if: env.changed == 'true'
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config user.name 'GitHub Actions Bot'
           git config user.email 'actions@github.com'
-          git add -A -- \
-            'GAMES/support_files/obtainium/obtainium-emulation-pack-v*.json' \
-            'GAMES/support_files/obtainium/obtainium-emulation-pack-dual-screen-*.json'
+          git add --all GAMES/support_files/obtainium
           git commit -m "chore(auto-update): Update Obtainium Emulation Pack JSON files"
-          git push origin "HEAD:${DEFAULT_BRANCH}"
+          git push origin main
