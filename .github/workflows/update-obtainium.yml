@@ -1,77 +1,53 @@
-# This is the name of the automated workflow, which you'll see in the "Actions" tab of your repository.
 name: Daily Obtainium APK Check
 
-# This section defines the trigger for the workflow.
 on:
-  # This makes the workflow run on a schedule. '0 5 * * *' means it will run every day at 5:00 AM UTC.
   schedule:
-    - cron: '0 5 * * *'
-  # This allows you to manually run the workflow from the GitHub Actions tab, which is great for testing.
+    - cron: '23 5 * * *'
   workflow_dispatch:
 
 jobs:
-  # The name of the job we are running.
   update-apk:
-    # This job will run on a standard, up-to-date virtual machine.
-    runs-on: ubuntu-latest
-    
-    # These permissions are required for the workflow to be able to write changes back to your repository.
+    runs-on: ubuntu-24.04
+
     permissions:
       contents: write
-    
+
     steps:
-      # Step 1: Check out your repository's code so the script can work with your files.
       - name: Check out repository
         uses: actions/checkout@v5
-      
-      # Step 2: Get latest Obtainium release URL (with error handling)
-      - name: Get latest Obtainium release URL
-        id: get_url
+
+      - name: Download latest Obtainium APK
+        env:
+          APK_URL: https://github.com/ImranR98/Obtainium/releases/latest/download/app-release.apk
+          FILE_PATH: GAMES/installers/app-release.apk
         run: |
           set -euo pipefail
-          APK_URL=$(curl -fsSL "https://api.github.com/repos/ImranR98/Obtainium/releases/latest" | jq -r '.assets[] | select(.name == "app-release.apk") | .browser_download_url')
-          if [ -z "$APK_URL" ] || [ "$APK_URL" == "null" ]; then
-            echo "Error: Could not find app-release.apk in latest release"
+
+          mkdir -p "$(dirname "$FILE_PATH")"
+          TMP_FILE="$(mktemp)"
+          trap 'rm -f "$TMP_FILE"' EXIT
+
+          echo "Downloading from $APK_URL to $FILE_PATH"
+          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors -o "$TMP_FILE" "$APK_URL"
+
+          if [ ! -s "$TMP_FILE" ]; then
+            echo "Error: Downloaded APK is empty"
             exit 1
           fi
-          echo "APK_URL=$APK_URL" >> $GITHUB_ENV
-      
-      # Step 3: Download to a temporary file, then replace only if the APK is missing or changed.
-      - name: Download and compare latest Obtainium APK
-        run: |
-          set -euo pipefail
-          TARGET_DIR="GAMES/installers"
-          FILE_PATH="$TARGET_DIR/app-release.apk"
-          TMP_PATH="$TARGET_DIR/app-release.apk.tmp"
 
-          mkdir -p "$TARGET_DIR"
-          echo "Downloading from ${{ env.APK_URL }} to $TMP_PATH"
-          curl -fL -o "$TMP_PATH" "${{ env.APK_URL }}"
+          mv -f "$TMP_FILE" "$FILE_PATH"
 
-          if [ ! -f "$FILE_PATH" ]; then
-            echo "No tracked APK found. Saving downloaded APK."
-            mv "$TMP_PATH" "$FILE_PATH"
-          elif cmp -s "$TMP_PATH" "$FILE_PATH"; then
-            echo "Downloaded APK matches the tracked file. No update needed."
-            rm -f "$TMP_PATH"
-          else
-            echo "Downloaded APK differs from the tracked file. Replacing it."
-            mv "$TMP_PATH" "$FILE_PATH"
-          fi
-      
-      # Step 4: Check if the downloaded file is actually different from the old one.
       - name: Check for file changes
         id: git-check
         run: |
           if [ -n "$(git status --porcelain -- GAMES/installers/app-release.apk)" ]; then
             echo "New Obtainium version detected. Committing changes..."
-            echo "changed=true" >> $GITHUB_ENV
+            echo "changed=true" >> "$GITHUB_ENV"
           else
             echo "No changes detected. Obtainium is already up-to-date."
-            echo "changed=false" >> $GITHUB_ENV
+            echo "changed=false" >> "$GITHUB_ENV"
           fi
-      
-      # Step 5: Commit and Push (with explicit branch)
+
       - name: Commit and Push new APK
         if: env.changed == 'true'
         run: |
